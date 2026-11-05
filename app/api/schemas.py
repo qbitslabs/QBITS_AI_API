@@ -51,6 +51,8 @@ class GenerateRequest(BaseModel):
     conversation_id: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
     model_override: Optional[str] = None
+    model_level: Optional[str] = None
+    memory: Optional[str] = None
     temperature: Optional[float] = 0.3
 
 
@@ -79,6 +81,7 @@ class GenerateResponse(BaseModel):
     tool_calls: List[ToolCallInfo] = Field(default_factory=list)
     usage: TokenUsage
     model: str
+    model_called: bool = False
     duration_ms: int
 
 

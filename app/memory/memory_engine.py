@@ -39,8 +39,18 @@ class MemoryEngine:
         self,
         db: AsyncSession,
         conversation_id: str,
-        live_business_context: Dict[str, Any] = None
+        live_business_context: Dict[str, Any] = None,
+        include_history: bool = True,
     ) -> MemoryContext:
+        # Essential does not read saved chat history or summaries. Booking notes stay so a visit in progress is not wiped.
+        if not include_history:
+            pending_addons = await self.addon_mgr.get_pending_addons(db, conversation_id)
+            return MemoryContext(
+                recent_messages=[],
+                summary=None,
+                pending_addons=pending_addons,
+                live_business_context=live_business_context or {},
+            )
         # Three independent reads. Each uses its own session — one AsyncSession
         # cannot run queries at the same time.
         async def recent_task():

@@ -393,6 +393,9 @@ def confirmed_booking_facts(
                 break
     if not booking or not booking.get("appointmentId"):
         return None
+    status = str(booking.get("status") or "").upper()
+    if status in {"CANCELLED", "NO_SHOW", "FAILED"}:
+        return None
     availability = None
     for tc in reversed(calls):
         if getattr(tc, "tool_name", None) == "check_availability" and isinstance(getattr(tc, "result", None), dict):

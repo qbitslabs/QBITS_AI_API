@@ -86,9 +86,35 @@ async def health_check():
     return {"status": "ok"}
 
 
+def _token_rates(model: str, groq: bool) -> tuple[float, float]:
+    if ":free" in (model or ""):
+        return 0.0, 0.0
+    if groq:
+        return 0.59, 0.79
+    return 0.08, 0.35
+
+
 @app.get("/internal/diagnostics", tags=["Health"], dependencies=[Depends(verify_internal_api_key)])
 async def internal_diagnostics():
     provider = "groq" if "groq.com" in settings.llm_base_url else "openrouter"
+    groq = provider == "groq"
+    chain = [
+        ("default", settings.DEFAULT_MODEL),
+        ("fallback", settings.FALLBACK_MODEL),
+        ("fallback", settings.FALLBACK_MODEL_2 or ""),
+    ]
+    model_rates = []
+    for role, name in chain:
+        if not name:
+            continue
+        input_rate, output_rate = _token_rates(name, groq)
+        model_rates.append({
+            "name": name,
+            "role": role,
+            "input_usd_per_million": input_rate,
+            "output_usd_per_million": output_rate,
+        })
+    default_in, default_out = _token_rates(settings.DEFAULT_MODEL, groq)
     return {
         "status": "ok",
         "service": "cgs-ai-service",
@@ -97,6 +123,10 @@ async def internal_diagnostics():
         "llm_configured": bool(settings.api_key),
         "default_model": settings.DEFAULT_MODEL,
         "fallback_model": settings.FALLBACK_MODEL,
+        "fallback_model_2": settings.FALLBACK_MODEL_2,
+        "input_usd_per_million": default_in,
+        "output_usd_per_million": default_out,
+        "model_rates": model_rates,
     }
 
 

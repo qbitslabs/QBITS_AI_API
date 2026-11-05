@@ -56,6 +56,17 @@ SAFE_BOOKING_HI = (
 )
 SAFE_GENERIC_EN = "Sorry — I lost that. What did you need help with?"
 SAFE_GENERIC_HI = "Maaf karna, woh cut ho gaya. Kis cheez mein help chahiye?"
+UNBACKED_BOOKING_EN = (
+    "I have not booked that yet. Tell me the date and time you want, and I will check what is free."
+)
+UNBACKED_BOOKING_HI = (
+    "Abhi booking confirm nahi hui. Date aur time likh dena, main khali slots check karungi."
+)
+_BOOKING_CLAIM = re.compile(
+    r"(you(?:'|’)re booked|you are booked|booking confirm|appointment (?:is |has been )?confirm|"
+    r"i(?:'|’)ve booked|i have booked|ho gaya|booking confirm hai)",
+    re.IGNORECASE,
+)
 
 
 # True if the draft looks like leaked internals / tool narration.
@@ -97,3 +108,12 @@ def authenticate_patient_reply(
         f"({len(body)} chars) → safe fallback"
     )
     return replacement, True
+
+
+def drop_unbacked_booking_claim(text: str, booked: bool, lang: str = "english") -> str:
+    body = (text or "").strip()
+    if booked or not body or not _BOOKING_CLAIM.search(body):
+        return body
+    hinglish = (lang or "").lower().startswith("hing")
+    logger.warning("Reply guard blocked an unbacked booking confirmation")
+    return UNBACKED_BOOKING_HI if hinglish else UNBACKED_BOOKING_EN

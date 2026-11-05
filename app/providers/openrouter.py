@@ -97,8 +97,10 @@ class OpenRouterProvider(BaseLLMProvider):
         completion_tokens = usage.get("completion_tokens", 0)
         total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
 
-        # Estimated cost (Groq Llama 3.3 70B: ~$0.59/1M in, $0.79/1M out; fallback free/minimal)
-        if "groq.com" in self.base_url:
+        # Free-tier model ids cost nothing. Groq Llama 3.3 70B is about $0.59 / $0.79 per 1M.
+        if ":free" in (model_name or ""):
+            estimated_cost = 0.0
+        elif "groq.com" in self.base_url:
             estimated_cost = (prompt_tokens * 0.00000059) + (completion_tokens * 0.00000079)
         else:
             estimated_cost = (prompt_tokens * 0.00000008) + (completion_tokens * 0.00000035)

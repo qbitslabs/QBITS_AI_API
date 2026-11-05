@@ -317,7 +317,9 @@ class BookAppointmentTool(BaseCgsTool):
         return {
             "error": f"Failed to book appointment: {res.text}",
             "replyInstruction": (
-                "BOOKING FAILED. Tell the patient it was NOT confirmed and offer another available slot. "
+                "BOOKING FAILED. Tell the patient it was NOT confirmed. "
+                "If the error says the service is not offered, say that and offer a listed service. "
+                "If the slot is taken, offer another available slot. "
                 "Do not say the appointment is booked."
             ),
         }

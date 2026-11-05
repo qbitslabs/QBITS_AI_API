@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     DEFAULT_MODEL: str = "llama-3.3-70b-versatile"
     FALLBACK_MODEL: str = "llama-3.1-8b-instant"
     FALLBACK_MODEL_2: Optional[str] = "openai/gpt-oss-120b"
+    # Optional. When empty, a high-end plan uses DEFAULT_MODEL. .env is not rewritten per clinic.
+    HIGH_END_MODEL: str = ""
 
     def model_post_init(self, __context: Any) -> None:
         # Cross-populate API keys so either GROQ_API_KEY or OPENROUTER_API_KEY works on Render
@@ -125,3 +127,12 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def resolve_plan_model(level: str | None) -> str | None:
+    """Map a plan level to one model. None means the request did not ask for a plan model."""
+    if not level:
+        return None
+    if str(level).upper() == "HIGH_END" and (settings.HIGH_END_MODEL or "").strip():
+        return settings.HIGH_END_MODEL.strip()
+    return settings.DEFAULT_MODEL

@@ -7,7 +7,7 @@ import asyncio
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.config import settings
+from app.core.config import resolve_plan_model, settings
 from app.core.logging import logger
 from app.api.schemas import GenerateRequest, GenerateResponse, TokenUsage, ToolCallInfo
 from app.db.models import ConversationModel, MessageModel, AiUsageLogModel, EntityModel
@@ -20,7 +20,7 @@ from app.memory.addons import AddonMemoryManager
 from app.memory.addon_extractor import extract_addons
 from app.utils.phone import canonicalize_participant_id, participant_id_variants
 from app.services import booking_flow
-from app.services.reply_guard import authenticate_patient_reply
+from app.services.reply_guard import authenticate_patient_reply, drop_unbacked_booking_claim
 from app.services.clinic_card import clinic_card_reply, looks_like_clinic_faq
 from datetime import datetime
 
@@ -525,10 +525,12 @@ class AIOrchestrator:
         )
 
         # 3. Assemble 4-Layer Memory
+        include_history = str(request.memory or "FULL").upper() != "NONE"
         memory_ctx = await memory_engine.assemble_memory(
             db=db,
             conversation_id=conversation.id,
             live_business_context=entity_ctx.live_business_context,
+            include_history=include_history,
         )
 
         # 4. Lazy tools — only schemas needed for this turn (full set burns quota fast)
@@ -550,7 +552,7 @@ class AIOrchestrator:
         total_completion_tokens = 0
         estimated_cost = 0.0
         final_text = ""
-        used_model = request.model_override or settings.DEFAULT_MODEL
+        used_model = request.model_override or resolve_plan_model(request.model_level) or settings.DEFAULT_MODEL
         used_static_booking = False
         run_llm = False
         booking_resume_suffix: Optional[str] = None
@@ -1399,6 +1401,9 @@ class AIOrchestrator:
                     rescheduled=booking_facts["rescheduled"],
                 )
 
+        if not booking_facts:
+            final_text = drop_unbacked_booking_claim(final_text, False, lang_for_guard)
+
         duration_ms = int((time.time() - start_time) * 1000)
 
         # 7. Persist Messages in AI Database
@@ -1488,6 +1493,7 @@ class AIOrchestrator:
                     estimated_cost=estimated_cost,
                 ),
                 model=used_model,
+                model_called=run_llm,
                 duration_ms=duration_ms,
             ),
             usage_payload,
