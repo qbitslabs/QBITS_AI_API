@@ -109,6 +109,21 @@ CANCEL_EXACT = frozenset({
     "chhod do", "chhod dete", "rehne dete hain",
 })
 
+STOP_HINT_EN = "Write Stop to stop booking."
+STOP_HINT_HI = "Booking rokni ho to Stop likhein."
+
+
+def with_stop_hint(text: str, lang: str = "english") -> str:
+    body = (text or "").rstrip()
+    if not body:
+        return STOP_HINT_HI if lang == "hinglish" else STOP_HINT_EN
+    lower = body.lower()
+    if "write stop to stop booking" in lower or "stop likhein" in lower:
+        return body
+    hint = STOP_HINT_HI if lang == "hinglish" else STOP_HINT_EN
+    return f"{body}\n{hint}"
+
+
 # Substring exit phrases (do not use bare "no" here — matches "none" / "know").
 CANCEL_PHRASES = (
     "cancel booking", "cancel the booking", "cancel my booking",
@@ -863,8 +878,8 @@ def resume_booking_line(step: str, lang: str, draft: Optional[Dict[str, Any]] = 
     text = _resume_booking_line(step, lang)
     head = collected_line(draft, lang)
     if head:
-        return f"{text}\n{head}"
-    return text
+        text = f"{text}\n{head}"
+    return with_stop_hint(text, lang)
 
 
 def _resume_booking_line(step: str, lang: str) -> str:

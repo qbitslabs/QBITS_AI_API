@@ -176,11 +176,14 @@ class AIOrchestrator:
 
     # Greeting the clinic typed in AI settings. Empty when none is saved.
     @staticmethod
-    def _saved_greeting(entity_ctx) -> str:
-        live = getattr(entity_ctx, "live_business_context", None) or {}
+    def _saved_greeting(entity_ctx, request_metadata: Optional[Dict[str, Any]] = None) -> str:
+        meta_req = request_metadata or {}
+        text = str(meta_req.get("greetingMessage") or "").strip()
+        live = getattr(entity_ctx, "live_business_context", None) or {} if entity_ctx is not None else {}
         ai = live.get("aiConfig") or {}
         meta = ai.get("metadata") if isinstance(ai.get("metadata"), dict) else {}
-        text = str(meta.get("greetingMessage") or "").strip()
+        if not text:
+            text = str(ai.get("greetingMessage") or meta.get("greetingMessage") or "").strip()
         if not text:
             for line in str(ai.get("customInstructions") or "").splitlines():
                 if line.strip().lower().startswith("greeting:"):
@@ -189,6 +192,29 @@ class AIOrchestrator:
         if len(text) > 500:
             text = text[:500].rstrip()
         return text
+
+    @staticmethod
+    def _is_first_ai_turn(recent_messages: Optional[List[Dict[str, Any]]]) -> bool:
+        for m in recent_messages or []:
+            if not isinstance(m, dict):
+                continue
+            role = (m.get("sender_type") or m.get("role") or "").upper()
+            if role in ("AI", "ASSISTANT"):
+                return False
+        return True
+
+    @staticmethod
+    def _with_book_cta(text: str, lang: Optional[str]) -> str:
+        body = (text or "").rstrip()
+        lower = body.lower()
+        if "say book to start booking" in lower or "book likhein" in lower:
+            return body
+        cta = (
+            "Appointment book karni ho to Book likhein."
+            if lang == "hinglish"
+            else "Say Book to start booking an appointment."
+        )
+        return f"{body}\n{cta}"
 
     # Fast greeting reply. Uses the clinic's saved line so each clinic can edit it.
     def _fast_greeting_reply(
@@ -208,25 +234,21 @@ class AIOrchestrator:
                     lang = "hinglish"
                 elif "english" in content:
                     lang = "english"
-        saved = self._saved_greeting(entity_ctx) if entity_ctx is not None else ""
+        saved = self._saved_greeting(entity_ctx, meta)
         if saved:
-            if lang is None:
-                return f"{saved}\nHinglish theek rahegi ya English?"
-            return saved
-        if lang is None:
-            return (
-                f"Hi {name} — {clinic_name} this side. Booking, fees, doctors, jo bhi chahiye pooch lijiye.\n"
+            intro = saved
+        elif lang is None:
+            intro = (
+                f"Hi {name} — this is {clinic_name}. How can I help?\n"
                 f"Hinglish theek rahegi ya English?"
             )
-        if lang == "hinglish":
-            return (
-                f"Namaste {name}! {clinic_name} se bol rahi hoon. "
-                f"Appointment book karni hai, fees/doctors poochne hain, ya kuch aur?"
-            )
-        return (
-            f"Hi {name} — this is {clinic_name}. "
-            f"I can book a visit, or just tell you about fees, doctors, and timings. What do you need?"
-        )
+        elif lang == "hinglish":
+            intro = f"Namaste {name}. {clinic_name} se bol rahe hain. Kaise madad karun?"
+        else:
+            intro = f"Hi {name} — this is {clinic_name}. How can I help?"
+        if saved and lang is None and "hinglish" not in intro.lower():
+            intro = f"{intro.rstrip()}\nHinglish theek rahegi ya English?"
+        return self._with_book_cta(intro, lang)
 
     # After a confirmed booking: thanks / okay / fine.
     @staticmethod
@@ -238,14 +260,8 @@ class AIOrchestrator:
                 if "hindi" in content or "hinglish" in content:
                     lang = "hinglish"
         if lang == "hinglish":
-            return (
-                f"Shukriya {clinic_name} ki taraf se — clinic pe milte hain. "
-                "Kuch aur ho to yahin likh dena."
-            )
-        return (
-            f"You're welcome — see you at {clinic_name}. "
-            "I'm here if anything else comes up."
-        )
+            return f"Shukriya. {clinic_name} pe milte hain."
+        return f"You're welcome. See you at {clinic_name}."
 
     # Mid-chat fine/okay — not a welcome, not "see you at the appointment".
     @staticmethod
@@ -257,8 +273,8 @@ class AIOrchestrator:
                 if "hindi" in content or "hinglish" in content:
                     lang = "hinglish"
         if lang == "hinglish":
-            return "Theek hai. Aur kuch chahiye ho to bata dena."
-        return "Sure — anything else I can help with?"
+            return "Theek hai."
+        return "Okay."
 
     # Thanks / bye with no booking confirm in the last AI turn.
     @staticmethod
@@ -270,8 +286,8 @@ class AIOrchestrator:
                 if "hindi" in content or "hinglish" in content:
                     lang = "hinglish"
         if lang == "hinglish":
-            return f"Shukriya. {clinic_name} pe kabhi bhi likh sakte ho."
-        return f"Anytime. {clinic_name} is just a message away."
+            return "Shukriya."
+        return "You're welcome."
 
     # Pull saved appointment + patient age/gender from CGS.
     @staticmethod
@@ -554,6 +570,7 @@ class AIOrchestrator:
         final_text = ""
         used_model = request.model_override or resolve_plan_model(request.model_level) or settings.DEFAULT_MODEL
         used_static_booking = False
+        skip_stop_hint = False
         run_llm = False
         booking_resume_suffix: Optional[str] = None
 
@@ -616,6 +633,7 @@ class AIOrchestrator:
         if is_clinic and not force_wizard and (
             booking_flow.is_status_ask(request.message)
             or booking_flow.is_thanks_or_ack(request.message)
+            or booking_flow.is_greet(request.message)
         ):
             skip_wizard = True
 
@@ -659,6 +677,7 @@ class AIOrchestrator:
             request.message, (draft or {}).get("step")
         ) and draft and draft.get("active"):
             used_static_booking = True
+            skip_stop_hint = True
             lang = booking_flow._lang(draft, memory_ctx.pending_addons)
             draft = booking_flow.mark_draft_done(draft)
             await addon_mgr.upsert_addon(
@@ -729,6 +748,7 @@ class AIOrchestrator:
             if booking_flow.is_cancel(request.message, "NEED_AI_SLOTS"):
                 conversation.awaiting_rebook = False
                 used_static_booking = True
+                skip_stop_hint = True
                 final_text = (
                     "Theek hai. Booking nahi karenge. Aur kuch chahiye toh bataiye."
                     if booking_flow._lang(draft or {}, memory_ctx.pending_addons) == "hinglish"
@@ -933,10 +953,12 @@ class AIOrchestrator:
             used_static_booking = True
             clinic_name = entity_ctx.name or "our clinic"
             if pack == "outro":
+                skip_stop_hint = True
                 final_text = self._fast_outro_reply(memory_ctx, clinic_name)
             elif pack == "ack":
                 final_text = self._fast_ack_reply(memory_ctx)
             elif pack == "close":
+                skip_stop_hint = True
                 final_text = self._fast_close_reply(memory_ctx, clinic_name)
             else:
                 final_text = self._fast_greeting_reply(
@@ -1406,6 +1428,19 @@ class AIOrchestrator:
 
         duration_ms = int((time.time() - start_time) * 1000)
 
+        saved_greeting = self._saved_greeting(entity_ctx, request.metadata)
+        if (
+            self._is_first_ai_turn(memory_ctx.recent_messages)
+            and saved_greeting
+            and pack != "greet"
+            and saved_greeting[:48].lower() not in (final_text or "").lower()
+        ):
+            final_text = f"{saved_greeting.rstrip()}\n\n{(final_text or '').lstrip()}"
+
+        if used_static_booking and not skip_stop_hint:
+            lang_hint = booking_flow._lang(draft or {}, memory_ctx.pending_addons)
+            final_text = booking_flow.with_stop_hint(final_text, lang_hint)
+
         # 7. Persist Messages in AI Database
         user_msg = MessageModel(
             conversation_id=conversation.id,
@@ -1427,29 +1462,30 @@ class AIOrchestrator:
         for addon_type, addon_content in extract_addons(request.message, request.entity_type):
             await addon_mgr_persist.add_addon(db, conversation.id, addon_type, addon_content)
 
-        # 8. Record AI Usage Log in AI Database
-        usage_log = AiUsageLogModel(
-            entity_id=request.entity_id,
-            conversation_id=conversation.id,
-            request_id=request_id,
-            model=used_model,
-            prompt_tokens=total_prompt_tokens,
-            completion_tokens=total_completion_tokens,
-            total_tokens=total_prompt_tokens + total_completion_tokens,
-            estimated_cost=estimated_cost,
-            duration_ms=duration_ms,
-            success=True,
-            usage_metadata={
-                "channel": request.channel,
-                "tool_calls_count": len(executed_tool_calls),
-            },
-        )
-        db.add(usage_log)
+        # 8. Record AI Usage Log in AI Database — model turns only (wizard/greet/outro skip)
+        if run_llm:
+            usage_log = AiUsageLogModel(
+                entity_id=request.entity_id,
+                conversation_id=conversation.id,
+                request_id=request_id,
+                model=used_model,
+                prompt_tokens=total_prompt_tokens,
+                completion_tokens=total_completion_tokens,
+                total_tokens=total_prompt_tokens + total_completion_tokens,
+                estimated_cost=estimated_cost,
+                duration_ms=duration_ms,
+                success=True,
+                usage_metadata={
+                    "channel": request.channel,
+                    "tool_calls_count": len(executed_tool_calls),
+                },
+            )
+            db.add(usage_log)
         await db.flush()
 
         # Usage payload for CGS — forwarded by FastAPI BackgroundTasks after reply is returned
         usage_payload: Optional[Dict[str, Any]] = None
-        if settings.CGS_INTERNAL_URL:
+        if settings.CGS_INTERNAL_URL and run_llm:
             doc_id = request.doctor_id or (
                 request.metadata.get("doctorId") or request.metadata.get("doctor_id")
                 if request.metadata
